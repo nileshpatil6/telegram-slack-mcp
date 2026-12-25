@@ -7,6 +7,10 @@ Usage:
   telegram-slack-mcp slack      Run the Slack MCP server on stdio
   telegram-slack-mcp login      Link your Telegram account by scanning a QR code
 
+Register with Codex:
+  codex mcp add telegram -- npx -y telegram-slack-mcp telegram
+  codex mcp add slack    -- npx -y telegram-slack-mcp slack
+
 Register with Claude Code:
   claude mcp add telegram -- npx -y telegram-slack-mcp telegram
   claude mcp add slack    -- npx -y telegram-slack-mcp slack

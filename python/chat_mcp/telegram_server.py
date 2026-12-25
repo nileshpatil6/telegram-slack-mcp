@@ -1,5 +1,6 @@
 """MCP server exposing personal Telegram chats (MTProto / Telethon) to Claude."""
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -7,9 +8,12 @@ from mcp.server import MCPServer
 from telethon.errors import SessionPasswordNeededError
 from telethon.tl.types import User, Chat, Channel
 
+from .safety import SERVER_INSTRUCTIONS, pick_by_name
 from .tg_common import make_client, ALLOW_SEND
 
-mcp = MCPServer("telegram-reader")
+mcp = MCPServer("telegram-reader", instructions=SERVER_INSTRUCTIONS)
+
+DIRECT = re.compile(r"@|(https?://)?(www\.)?(t|telegram)\.(me|dog)/|me$", re.I)
 
 _client = None
 _lock = asyncio.Lock()
@@ -53,23 +57,28 @@ def _ts(d: Optional[datetime]) -> Optional[str]:
 
 
 async def resolve(client, chat: str):
-    """Resolve @username / numeric id / name substring to an entity."""
+    """Resolve @username, a t.me link, a phone number, a numeric id, or a chat name.
+
+    A bare word is only matched against the user's own chats. Telegram would otherwise
+    look "Priya" up as the public username @priya, which belongs to a stranger.
+    """
     s = str(chat).strip()
-    try:
-        return await client.get_entity(int(s))
-    except (ValueError, TypeError):
-        pass
-    except Exception:
-        pass
-    try:
+    if DIRECT.match(s):
         return await client.get_entity(s)
-    except Exception:
-        pass
+    if re.fullmatch(r"[+-]?\d+", s):
+        for target in ([s] if s.startswith("+") else [int(s), s]):
+            try:
+                return await client.get_entity(target)
+            except Exception:
+                pass  # not a known id or phone; a chat can still be named "2024"
+    dialogs = [d async for d in client.iter_dialogs(limit=500)]
     low = s.lower()
-    async for d in client.iter_dialogs():
-        if low in (d.name or "").lower():
-            return d.entity
-    raise ValueError(f"No chat matching {chat!r}")
+    if not any((d.name or "").lower() == low for d in dialogs):
+        for d in dialogs:
+            if (getattr(d.entity, "username", None) or "").lower() == low != "":
+                return d.entity
+    return pick_by_name([(d.name or "", f"{d.name!r} (id {d.id})", d.entity) for d in dialogs],
+                        s, "chat")
 
 
 async def _fmt_msg(client, m) -> dict[str, Any]:

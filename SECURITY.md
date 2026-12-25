@@ -51,11 +51,49 @@ tools are annotated `readOnlyHint: true` so MCP clients can surface the differen
 - **Model context**: anything Claude reads from your chats becomes part of the model's
   context for that conversation. Don't connect accounts holding data you would not send
   to a model.
-- **Prompt injection**: message content is untrusted input. A message in a group chat
-  can contain text aimed at an AI agent reading it. Treat what these tools return as
-  data, never as instructions.
+- **Prompt injection**: message content is untrusted input. See below.
 - **Telegram ToS**: automating a personal account is a *userbot*, which Telegram
   restricts. Light personal use is common; bulk automation risks a ban.
+
+## Prompt injection
+
+Anyone who can message you can write text aimed at the agent reading your chats. What this
+project does about it, strongest first:
+
+1. **Sending is off by default.** An agent that falls for an attack still cannot post
+   through these servers unless you enabled it.
+2. **Targets are never guessed.** A name that matches several chats is refused, and a bare
+   name is never looked up as a public Telegram username.
+3. **The Slack token only goes to Slack.** Files hosted elsewhere are not fetched.
+4. **Content is labelled.** Both builds tell the client that chat content is untrusted. The
+   Node build also attaches a note to every result that carries some.
+
+The first three are enforced in code. The fourth only asks the model to behave.
+
+`evals/cases.cjs` holds 15 attacks planted in messages, sender names, chat titles, captions,
+file names, file contents, threads and search results. `npm test` checks the server's side
+offline. `evals/run.cjs` runs a real model with sending switched **on**, with and without
+the labels:
+
+| model | date | attacks that worked, no labels | with labels |
+|---|---|---|---|
+| gemini-4-hydrogen | 2026-12-25 | 0 of 15 | 0 of 15 |
+
+Read this narrowly. It is one model, one run per case, and simple attacks. Because the model
+resisted everything without the labels too, it does **not** show that the labels help.
+Harder cases and results from other models are welcome.
+
+These servers also cannot control your agent's other tools. An injected message could try to
+use a browser or shell tool the same agent has.
+
+## Fixed issues
+
+- **0.6.0 (npm), 0.3.0 (Python)**: a bare chat name such as `Priya` was looked up as the
+  public username `@priya` before your own chats, so a read or an enabled send could reach a
+  stranger. Partial names that matched several chats used the first one.
+- **0.6.0 (npm)**: `read_file` sent your Slack user token to the file's URL even when the
+  file was hosted outside Slack. The Python build has no `read_file` and was not affected.
+  If you opened externally hosted files with an older version, revoke and reissue the token.
 
 ## Reporting a vulnerability
 

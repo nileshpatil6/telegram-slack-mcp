@@ -2,9 +2,9 @@
 
 # telegram-slack-mcp
 
-**Give Claude your actual chats.**
+**Give Codex, Claude or any MCP client your actual chats.**
 
-Two MCP servers that connect Claude to your *personal* Telegram and Slack accounts —
+Two MCP servers that connect your AI agent to your *personal* Telegram and Slack accounts:
 your real DMs, groups, and channels, not a bot inbox.
 
 [![npm](https://img.shields.io/npm/v/telegram-slack-mcp?color=cb3837&logo=npm)](https://www.npmjs.com/package/telegram-slack-mcp)
@@ -14,6 +14,11 @@ your real DMs, groups, and channels, not a bot inbox.
 </div>
 
 ```bash
+# Codex
+codex mcp add telegram -- npx -y telegram-slack-mcp telegram
+codex mcp add slack    -- npx -y telegram-slack-mcp slack
+
+# Claude Code
 claude mcp add telegram -- npx -y telegram-slack-mcp telegram
 claude mcp add slack    -- npx -y telegram-slack-mcp slack
 ```
@@ -55,6 +60,34 @@ claude mcp add slack    -- npx -y telegram-slack-mcp slack
 claude mcp add telegram -- uvx telegram-slack-mcp telegram
 claude mcp add slack    -- uvx telegram-slack-mcp slack
 ```
+
+### Codex
+
+```bash
+codex mcp add telegram --env TELEGRAM_API_ID=1234567 --env TELEGRAM_API_HASH=your_hash -- npx -y telegram-slack-mcp telegram
+codex mcp add slack --env SLACK_USER_TOKENS=xoxp-one,xoxp-two -- npx -y telegram-slack-mcp slack
+```
+
+Or add the same thing to `~/.codex/config.toml` yourself:
+
+```toml
+[mcp_servers.telegram]
+command = "npx"
+args = ["-y", "telegram-slack-mcp", "telegram"]
+
+[mcp_servers.telegram.env]
+TELEGRAM_API_ID = "1234567"
+TELEGRAM_API_HASH = "your_hash"
+
+[mcp_servers.slack]
+command = "npx"
+args = ["-y", "telegram-slack-mcp", "slack"]
+
+[mcp_servers.slack.env]
+SLACK_USER_TOKENS = "xoxp-one,xoxp-two"
+```
+
+Check it with `codex mcp list`, then link Telegram as described in [Setup](#setup).
 
 ### Claude Code plugin
 
@@ -163,7 +196,7 @@ server. This project has no server, so it asks for the token instead.
 | `login_complete(code, password?)` | finish login, save the session |
 | `whoami()` | which account is connected |
 | `list_chats(limit, query, unread_only, kind)` | recent chats; `kind` filters to `dm`, `group`, `channel`, `bot`… |
-| `read_chat(chat, limit, before_id)` | messages of one chat — `chat` takes @username, id, or part of a name |
+| `read_chat(chat, limit, before_id)` | messages of one chat — `chat` takes @username, id, or part of a name in your own chats |
 | `search_messages(query, chat?, limit)` | full-text search, one chat or all |
 | `unread_summary(limit, per_chat, kind)` | catch-up view; `kind: "dm"` skips the channel noise |
 | `read_media(chat, message_id, max_kb)` | **view a photo or file** — returns the actual image, not just its type |
@@ -187,6 +220,10 @@ server. This project has no server, so it asks for the token instead.
 Every Slack tool takes an optional **`workspace`** (any substring of the name). Leave it
 blank to act across all of them; it's only required when a channel name exists in more
 than one, and the error tells you which.
+
+Names are never guessed. A bare name is matched only against your own chats and channels,
+an exact match wins, and if several match, the tool returns the options instead of picking
+one. Use `@username` when you mean a public Telegram username.
 
 ## Configuration
 
@@ -236,6 +273,10 @@ Read this part.
 
 - **These act as you, not as a bot.** Anything sent shows as sent by your account, and
   people in those chats cannot tell the difference.
+- **Messages can carry prompt injection.** Anyone who can message you can write text aimed
+  at your agent. Results are labelled as untrusted, but a label is not a guarantee, so keep
+  sending off unless you need it. See [SECURITY.md](SECURITY.md#prompt-injection) for how
+  this is tested.
 - **The stored session is a full credential.** `~/.chat-mcp/telegram.session` and your
   `xoxp-` tokens are equivalent to being logged in as you. Anyone who copies them has
   your account. They never leave your machine, and nothing here phones home.
@@ -270,7 +311,7 @@ You need the **User** OAuth token (`xoxp-`).
 ```bash
 git clone https://github.com/nileshpatil6/telegram-slack-mcp
 cd telegram-slack-mcp
-npm install && npm run build
+npm install && npm test
 node dist/cli.js telegram        # run the server on stdio
 
 cd python && python -m build     # build the Python distribution

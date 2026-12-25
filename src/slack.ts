@@ -2,7 +2,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { WebClient } from "@slack/web-api";
-import { env, flag, ok, okImage, fail, readState, writeState } from "./common.js";
+import {
+  env, flag, ok, okUntrusted, okImage, fail, readState, writeState, SERVER_INSTRUCTIONS, VERSION,
+} from "./common.js";
+import { pickByName, type Named } from "./match.js";
 
 const TOKEN_FILE = "slack.tokens";
 
@@ -133,24 +136,27 @@ async function resolve(channel: string, workspace = ""): Promise<[Workspace, str
       }
     }
   }
-  const exact: [Workspace, string][] = [];
-  const partial: [Workspace, string][] = [];
+  const named: Named<[Workspace, string]>[] = [];
   for (const w of cands) {
     for (const ch of await channels(w, ALL_TYPES)) {
-      const n = ch.name.toLowerCase();
-      if (n === s.toLowerCase()) exact.push([w, ch.id]);
-      else if (n.includes(s.toLowerCase())) partial.push([w, ch.id]);
+      named.push({
+        name: ch.name,
+        label: `${JSON.stringify(ch.name)} in workspace ${JSON.stringify(w.name)} (id ${ch.id})`,
+        value: [w, ch.id],
+      });
     }
   }
-  const hits = exact.length ? exact : partial;
-  if (!hits.length) throw new Error(`No channel matching ${JSON.stringify(channel)}`);
-  if (hits.length > 1 && !workspace) {
-    throw new Error(
-      `${JSON.stringify(channel)} exists in several workspaces: ` +
-        `${hits.map((h) => h[0].name).join(", ")}. Pass workspace to pick one.`
-    );
+  return pickByName(named, s, "channel");
+}
+
+/** Whether a file URL is Slack's own, and so may be given the user's token. */
+function isSlackUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && (u.hostname === "slack.com" || u.hostname.endsWith(".slack.com"));
+  } catch {
+    return false;
   }
-  return hits[0];
 }
 
 const WORKSPACE_ARG = z
@@ -159,8 +165,10 @@ const WORKSPACE_ARG = z
   .describe("Substring of a workspace name. Blank acts across all connected workspaces.");
 
 export function buildSlackServer(): McpServer {
-  const server = new McpServer({ name: "telegram-slack-mcp:slack", version: "0.5.1" });
-
+  const server = new McpServer(
+    { name: "telegram-slack-mcp:slack", version: VERSION },
+    { instructions: SERVER_INSTRUCTIONS }
+  );
 
   server.registerTool(
     "login",
@@ -286,10 +294,10 @@ export function buildSlackServer(): McpServer {
           for (const ch of await channels(w, types)) {
             if (low && !ch.name.toLowerCase().includes(low)) continue;
             out.push({ workspace: w.name, ...ch });
-            if (out.length >= limit) return ok(out);
+            if (out.length >= limit) return okUntrusted(out);
           }
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -313,10 +321,10 @@ export function buildSlackServer(): McpServer {
         for (const w of await pick(workspace)) {
           for (const ch of await channels(w, "im,mpim")) {
             out.push({ workspace: w.name, ...ch });
-            if (out.length >= limit) return ok(out);
+            if (out.length >= limit) return okUntrusted(out);
           }
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -346,7 +354,7 @@ export function buildSlackServer(): McpServer {
         const msgs = [];
         for (const m of r.messages ?? []) msgs.push(await fmtMessage(w, m));
         msgs.reverse();
-        return ok({ workspace: w.name, channel, id, messages: msgs });
+        return okUntrusted({ workspace: w.name, channel, id, messages: msgs });
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -372,7 +380,7 @@ export function buildSlackServer(): McpServer {
         const r: any = await w.client.conversations.replies({ channel: id, ts: thread_ts, limit });
         const msgs = [];
         for (const m of r.messages ?? []) msgs.push(await fmtMessage(w, m));
-        return ok({ workspace: w.name, messages: msgs });
+        return okUntrusted({ workspace: w.name, messages: msgs });
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -412,7 +420,7 @@ export function buildSlackServer(): McpServer {
             out.push({ workspace: w.name, error: e?.data?.error ?? e?.message ?? String(e) });
           }
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -459,13 +467,13 @@ export function buildSlackServer(): McpServer {
                 unread: msgs.length,
                 messages: msgs,
               });
-              if (out.length >= limit) return ok(out);
+              if (out.length >= limit) return okUntrusted(out);
             } catch {
               /* channel we cannot inspect */
             }
           }
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -509,6 +517,12 @@ export function buildSlackServer(): McpServer {
           errors.push(`${w.name}: file has no downloadable URL`);
           continue;
         }
+        // For externally hosted files url_private is whatever address the sharer
+        // chose, and this request carries a token that can act as the user.
+        if (!isSlackUrl(f.url_private)) {
+          errors.push(`${w.name}: file is hosted outside Slack, so it was not fetched`);
+          continue;
+        }
         const mime: string = f.mimetype || "application/octet-stream";
         if (typeof f.size === "number" && f.size > maxBytes) {
           return fail(
@@ -546,7 +560,7 @@ export function buildSlackServer(): McpServer {
           return okImage(buf.toString("base64"), mime, meta);
         }
         if (mime.startsWith("text/") || mime === "application/json" || f.mode === "snippet") {
-          return ok({ ...meta, text: buf.toString("utf8").slice(0, 20000) });
+          return okUntrusted({ ...meta, text: buf.toString("utf8").slice(0, 20000) });
         }
         return fail(
           `That is a ${mime} file (${Math.round(buf.length / 1024)}KB), which cannot be shown ` +

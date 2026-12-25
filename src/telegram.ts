@@ -4,7 +4,10 @@ import { z } from "zod";
 import { TelegramClient, Api } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { computeCheck } from "teleproto/Password";
-import { env, flag, ok, okImage, fail, readState, writeState } from "./common.js";
+import {
+  env, flag, ok, okUntrusted, okImage, fail, readState, writeState, SERVER_INSTRUCTIONS, VERSION,
+} from "./common.js";
+import { pickByName } from "./match.js";
 import { serveQrPage, qrAsText, loginUrl } from "./tg-login.js";
 
 const SESSION_FILE = "telegram.session";
@@ -110,19 +113,33 @@ async function fmtMessage(m: any) {
   return out;
 }
 
-/** Resolve @username, numeric id, or part of a chat name to an entity. */
+/**
+ * Resolve @username, a t.me link, a phone number, a numeric id, or a chat name.
+ *
+ * A bare word is only ever matched against the user's own chats. Telegram would
+ * otherwise look "Priya" up as the public username @priya, which belongs to a
+ * stranger, and send_message would deliver to them.
+ */
 async function resolve(c: TelegramClient, chat: string): Promise<any> {
   const s = String(chat).trim();
-  try {
-    return await c.getEntity(s);
-  } catch {
-    /* fall through to a name scan */
+  if (/^@|^(https?:\/\/)?(www\.)?(t|telegram)\.(me|dog)\/|^me$/i.test(s)) return c.getEntity(s);
+  if (/^[+-]?\d+$/.test(s)) {
+    try {
+      return await c.getEntity(s);
+    } catch {
+      /* not a known id or phone; a chat can still be named "2024" */
+    }
   }
+  const dialogs = await c.getDialogs({ limit: 500 });
   const low = s.toLowerCase();
-  for (const d of await c.getDialogs({ limit: 500 })) {
-    if ((d.name || "").toLowerCase().includes(low)) return d.entity;
-  }
-  throw new Error(`No chat matching ${JSON.stringify(chat)}`);
+  const byUsername = dialogs.find((d: any) => d.entity?.username?.toLowerCase() === low);
+  const named = dialogs.map((d: any) => ({
+    name: d.name || "",
+    label: `${JSON.stringify(d.name || "")} (id ${d.id})`,
+    value: d.entity,
+  }));
+  if (byUsername && !named.some((n) => n.name.toLowerCase() === low)) return byUsername.entity;
+  return pickByName(named, s, "chat");
 }
 
 /** What kind of media a message carries, and the mime type to report for it. */
@@ -254,8 +271,10 @@ async function startQrFlow(server: McpServer): Promise<void> {
 }
 
 export function buildTelegramServer(): McpServer {
-  const server = new McpServer({ name: "telegram-slack-mcp:telegram", version: "0.5.1" });
-
+  const server = new McpServer(
+    { name: "telegram-slack-mcp:telegram", version: VERSION },
+    { instructions: SERVER_INSTRUCTIONS }
+  );
 
   server.registerTool(
     "login",
@@ -455,7 +474,7 @@ export function buildTelegramServer(): McpServer {
           });
           if (out.length >= limit) break;
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -489,7 +508,7 @@ export function buildTelegramServer(): McpServer {
         const items = [];
         for (const m of msgs) items.push(await fmtMessage(m));
         items.reverse();
-        return ok({ chat: entityName(e), kind: entityKind(e), messages: items });
+        return okUntrusted({ chat: entityName(e), kind: entityKind(e), messages: items });
       } catch (err: any) {
         return fail(err?.message ?? String(err));
       }
@@ -524,7 +543,7 @@ export function buildTelegramServer(): McpServer {
           }
           out.push(d);
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -563,7 +582,7 @@ export function buildTelegramServer(): McpServer {
           out.push({ chat: d.name, kind: k, unread: d.unreadCount, messages: items });
           if (out.length >= limit) break;
         }
-        return ok(out);
+        return okUntrusted(out);
       } catch (e: any) {
         return fail(e?.message ?? String(e));
       }
@@ -630,7 +649,7 @@ export function buildTelegramServer(): McpServer {
           return okImage(buf.toString("base64"), mime, meta);
         }
         if (mime.startsWith("text/") || mime === "application/json") {
-          return ok({ ...meta, text: buf.toString("utf8").slice(0, 20000) });
+          return okUntrusted({ ...meta, text: buf.toString("utf8").slice(0, 20000) });
         }
         return fail(
           `That is a ${mime} file (${Math.round(buf.length / 1024)}KB), which cannot be shown ` +

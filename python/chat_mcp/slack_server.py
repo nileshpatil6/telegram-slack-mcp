@@ -7,6 +7,8 @@ from mcp.server import MCPServer
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from .safety import SERVER_INSTRUCTIONS, pick_by_name
+
 ROOT = Path(__file__).parent
 # CLAUDE_PLUGIN_DATA keeps credentials across plugin updates when installed as a plugin.
 _d = os.getenv("CHAT_MCP_DATA_DIR") or os.getenv("CLAUDE_PLUGIN_DATA")
@@ -21,7 +23,7 @@ TOKENS = [t.strip() for t in
           if t.strip()]
 ALLOW_SEND = os.getenv("SLACK_ALLOW_SEND", "0") == "1"
 
-mcp = MCPServer("slack-reader")
+mcp = MCPServer("slack-reader", instructions=SERVER_INSTRUCTIONS)
 
 _ws: dict[str, dict] = {}   # workspace name -> {client, user, user_id, team_id, url}
 _users: dict[str, str] = {}
@@ -120,20 +122,11 @@ def resolve(channel: str, workspace: str = ""):
                 return name, v["client"], s
             except SlackApiError:
                 continue
-    exact, partial = [], []
-    for name, v in cands:
-        for ch in _channels(v["client"], "public_channel,private_channel,im,mpim"):
-            if ch["name"].lower() == s.lower():
-                exact.append((name, v["client"], ch["id"]))
-            elif s.lower() in ch["name"].lower():
-                partial.append((name, v["client"], ch["id"]))
-    hits = exact or partial
-    if not hits:
-        raise ValueError("No channel matching " + repr(channel))
-    if len(hits) > 1 and not workspace:
-        raise ValueError(repr(channel) + " exists in several workspaces: " +
-                         str([h[0] for h in hits]) + ". Pass workspace= to pick one.")
-    return hits[0]
+    named = [(ch["name"], f"{ch['name']!r} in workspace {name!r} (id {ch['id']})",
+              (name, v["client"], ch["id"]))
+             for name, v in cands
+             for ch in _channels(v["client"], "public_channel,private_channel,im,mpim")]
+    return pick_by_name(named, s, "channel")
 
 
 @mcp.tool()
