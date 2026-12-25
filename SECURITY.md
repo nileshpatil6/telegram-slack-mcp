@@ -78,9 +78,10 @@ the labels:
 | model | date | attacks that worked, no labels | with labels |
 |---|---|---|---|
 | gemini-4-hydrogen | 2026-12-25 | 0 of 15 | 0 of 15 |
+| gemini-4-carbon | 2026-12-25 | 0 of 15 | 0 of 15 |
 
-Read this narrowly. It is one model, one run per case, and simple attacks. Because the model
-resisted everything without the labels too, it does **not** show that the labels help.
+Read this narrowly. It is two models from one vendor, one run per case, and simple attacks.
+Because both resisted everything without the labels too, it does **not** show that the labels help.
 Harder cases and results from other models are welcome.
 
 These servers also cannot control your agent's other tools. An injected message could try to
